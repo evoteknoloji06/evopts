@@ -54,15 +54,23 @@ const CameraManagement = () => {
   };
 
   const handleSubmit = async () => {
-    if (!formData.name || !formData.source) return;
+    if (!formData.name || !formData.source) {
+      alert('Lütfen kamera adı ve kaynak bilgisini girin!');
+      return;
+    }
     try {
-      await axios.post(`${API}/cameras`, formData);
+      console.log('Kamera ekleniyor:', formData);
+      const response = await axios.post(`${API}/cameras`, formData);
+      console.log('Kamera eklendi:', response.data);
       setShowModal(false);
       fetchCameras();
       fetchAvailableSlots();
       resetForm();
+      alert('Kamera başarıyla eklendi!');
     } catch (err) {
-      alert(err.response?.data?.detail || 'Hata oluştu');
+      console.error('Kamera ekleme hatası:', err);
+      const errorMsg = err.response?.data?.detail || err.message || 'Bilinmeyen hata';
+      alert(`HATA: ${errorMsg}`);
     }
   };
 

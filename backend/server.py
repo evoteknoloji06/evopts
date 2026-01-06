@@ -56,6 +56,28 @@ async def shutdown_event():
 async def root():
     return {"message": "Plate Recognition System Active", "version": "2.0"}
 
+@api_router.get("/test")
+async def test_connection():
+    """Test endpoint to verify backend is working"""
+    try:
+        db = get_db()
+        conn = db.get_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT COUNT(*) FROM sites")
+        count = cursor.fetchone()[0]
+        return {
+            "status": "OK",
+            "database": "Connected",
+            "sites_count": count,
+            "message": "Backend is working properly!"
+        }
+    except Exception as e:
+        return {
+            "status": "ERROR",
+            "database": "Failed",
+            "error": str(e)
+        }
+
 @api_router.get("/stats")
 async def get_statistics():
     db = get_db()

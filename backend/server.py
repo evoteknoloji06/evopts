@@ -82,20 +82,27 @@ async def get_statistics():
 # SITE MANAGEMENT
 @api_router.post("/sites")
 async def create_site(site: SiteCreate):
-    db = get_db()
-    conn = db.get_connection()
-    cursor = conn.cursor()
-    
-    site_id = str(uuid.uuid4())
-    created_at = datetime.now(timezone.utc).isoformat()
-    
-    cursor.execute(
-        "INSERT INTO sites (id, name, blocks, created_at) VALUES (?, ?, ?, ?)",
-        (site_id, site.name, '[]', created_at)
-    )
-    conn.commit()
-    
-    return {"id": site_id, "name": site.name, "blocks": [], "created_at": created_at}
+    try:
+        logger.info(f"Creating site: {site.name}")
+        db = get_db()
+        conn = db.get_connection()
+        cursor = conn.cursor()
+        
+        site_id = str(uuid.uuid4())
+        created_at = datetime.now(timezone.utc).isoformat()
+        
+        cursor.execute(
+            "INSERT INTO sites (id, name, blocks, created_at) VALUES (?, ?, ?, ?)",
+            (site_id, site.name, '[]', created_at)
+        )
+        conn.commit()
+        
+        result = {"id": site_id, "name": site.name, "blocks": [], "created_at": created_at}
+        logger.info(f"Site created successfully: {site_id}")
+        return result
+    except Exception as e:
+        logger.error(f"Error creating site: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @api_router.get("/sites")
 async def get_sites():

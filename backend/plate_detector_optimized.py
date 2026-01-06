@@ -17,7 +17,7 @@ class PlateDetectorOptimized:
         self.session = None
         self.reader = None
         self.input_size = (640, 640)
-        self.conf_threshold = 0.35
+        self.conf_threshold = 0.4
         self.iou_threshold = 0.45
         
         self.frame_skip = 2
@@ -25,7 +25,7 @@ class PlateDetectorOptimized:
         self.detection_cache = {}
         self.cache_timeout = 2.0
         
-        self.processing_queue = queue.Queue(maxsize=5)
+        self.processing_queue = queue.Queue(maxsize=3)
         self.result_queue = queue.Queue(maxsize=10)
         self.is_running = True
         self.worker_thread = None
@@ -48,7 +48,7 @@ class PlateDetectorOptimized:
                 )
                 logger.info("✓ ONNX model loaded")
             else:
-                logger.warning("ONNX model not found or empty, using fallback")
+                logger.warning("ONNX model not found, using optimized contour detection")
             
             logger.info("Initializing EasyOCR...")
             try:
@@ -61,8 +61,7 @@ class PlateDetectorOptimized:
                 )
                 logger.info("✓ EasyOCR initialized")
             except Exception as e:
-                logger.error(f"EasyOCR initialization failed: {e}")
-                logger.warning("OCR will not be available - detections will show bounding boxes only")
+                logger.error(f"EasyOCR failed: {e}")
                 self.reader = None
             
         except Exception as e:
@@ -94,104 +93,82 @@ class PlateDetectorOptimized:
             except Exception as e:
                 logger.error(f"Background worker error: {e}")
     
-    def _preprocess_image(self, image: np.ndarray) -> np.ndarray:
-        img = cv2.resize(image, self.input_size, interpolation=cv2.INTER_LINEAR)
-        img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-        img = img.astype(np.float32) / 255.0
-        img = np.transpose(img, (2, 0, 1))
-        img = np.expand_dims(img, axis=0)
-        return img
-    
-    def _detect_with_onnx(self, image: np.ndarray) -> List[Dict]:
-        if self.session is None:
-            return []
-        
-        try:
-            input_tensor = self._preprocess_image(image)
-            input_name = self.session.get_inputs()[0].name
-            outputs = self.session.run(None, {input_name: input_tensor})
-            return self._process_yolo_output(outputs[0], image.shape)
-        except Exception as e:
-            logger.error(f"ONNX inference error: {e}")
-            return []
-    
-    def _process_yolo_output(self, output: np.ndarray, image_shape: tuple) -> List[Dict]:
-        detections = []
-        
-        try:
-            output = output[0]
-            if len(output.shape) == 2:
-                output = output.T
-            
-            boxes = output[:, :4]
-            scores = output[:, 4:].max(axis=1)
-            
-            mask = scores > self.conf_threshold
-            boxes = boxes[mask]
-            scores = scores[mask]
-            
-            if len(boxes) > 0:
-                indices = cv2.dnn.NMSBoxes(
-                    boxes.tolist(),
-                    scores.tolist(),
-                    self.conf_threshold,
-                    self.iou_threshold
-                )
-                
-                if len(indices) > 0:
-                    indices = indices.flatten()
-                    boxes = boxes[indices]
-                    scores = scores[indices]
-            
-            h, w = image_shape[:2]
-            scale_x = w / self.input_size[0]
-            scale_y = h / self.input_size[1]
-            
-            for box, score in zip(boxes, scores):
-                x1, y1, x2, y2 = box
-                x1 = int(x1 * scale_x)
-                y1 = int(y1 * scale_y)
-                x2 = int(x2 * scale_x)
-                y2 = int(y2 * scale_y)
-                
-                detections.append({
-                    'bbox': [x1, y1, x2, y2],
-                    'confidence': float(score)
-                })
-        
-        except Exception as e:
-            logger.error(f"Output processing error: {e}")
-        
-        return detections
-    
     def _detect_with_contours(self, image: np.ndarray) -> List[Dict]:
+        """Optimized contour detection - SADECE PLAKALAR"""
         detections = []
         
         try:
+            h_img, w_img = image.shape[:2]
+            
+            # Gri tonlama
             gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-            gray = cv2.bilateralFilter(gray, 9, 75, 75)
-            edged = cv2.Canny(gray, 30, 150)
             
-            contours, _ = cv2.findContours(edged, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
-            contours = sorted(contours, key=cv2.contourArea, reverse=True)[:15]
+            # Bilateral filter - gürültü azaltma ama kenarları koru
+            gray = cv2.bilateralFilter(gray, 11, 17, 17)
             
-            h, w = image.shape[:2]
+            # Adaptive threshold - plakaları daha iyi yakala
+            thresh = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, 
+                                          cv2.THRESH_BINARY, 11, 2)
+            
+            # Edge detection - daha hassas parametreler
+            edged = cv2.Canny(thresh, 50, 200)
+            
+            # Morphological operations - plaka şekillerini iyileştir
+            kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
+            edged = cv2.morphologyEx(edged, cv2.MORPH_CLOSE, kernel)
+            
+            # Konturları bul
+            contours, _ = cv2.findContours(edged, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            
+            # Büyükten küçüğe sırala
+            contours = sorted(contours, key=cv2.contourArea, reverse=True)[:20]
             
             for contour in contours:
-                peri = cv2.arcLength(contour, True)
-                approx = cv2.approxPolyDP(contour, 0.02 * peri, True)
+                area = cv2.contourArea(contour)
                 
-                if len(approx) >= 4:
-                    x, y, w_box, h_box = cv2.boundingRect(approx)
-                    aspect_ratio = w_box / float(h_box)
-                    
-                    if 2.0 < aspect_ratio < 7.0 and w_box > 60 and h_box > 15:
-                        detections.append({
-                            'bbox': [x, y, x + w_box, y + h_box],
-                            'confidence': 0.65
-                        })
-                        if len(detections) >= 3:
-                            break
+                # Çok küçük alanları atla
+                if area < 500:
+                    continue
+                
+                # Bounding box
+                x, y, w, h = cv2.boundingRect(contour)
+                
+                # Görüntünün çok büyük kısmını kaplayan bölgeleri atla
+                if w > w_img * 0.8 or h > h_img * 0.8:
+                    continue
+                
+                # Aspect ratio - Türk plakaları yaklaşık 5:1 oranında
+                aspect_ratio = w / float(h)
+                
+                # SADECE PLAKA BÜYÜKLÜĞÜNDE VE ORANINDA OLANLARI AL
+                if 3.0 < aspect_ratio < 6.5:  # Daha dar aralık
+                    # Minimum boyut kontrolü
+                    if w > 80 and h > 15:
+                        # Maksimum boyut kontrolü - çok büyük olanlar plaka değil
+                        if w < w_img * 0.6 and h < h_img * 0.4:
+                            # Alan/çevre oranı - dikdörtgen benzeri şekiller
+                            perimeter = cv2.arcLength(contour, True)
+                            if perimeter > 0:
+                                circularity = 4 * np.pi * area / (perimeter * perimeter)
+                                
+                                # Daha dikdörtgen şekiller (plakalar)
+                                if circularity > 0.2:  # 0 = çizgi, 1 = daire
+                                    # Kontur karşılaştırma - dikdörtgene ne kadar yakın
+                                    peri = cv2.arcLength(contour, True)
+                                    approx = cv2.approxPolyDP(contour, 0.02 * peri, True)
+                                    
+                                    # 4-8 köşeli şekiller (plakalar genelde dikdörtgen)
+                                    if 4 <= len(approx) <= 8:
+                                        confidence = min(0.75, circularity * 0.9)
+                                        
+                                        detections.append({
+                                            'bbox': [x, y, x + w, y + h],
+                                            'confidence': confidence
+                                        })
+                                        
+                                        # En fazla 3 tespit
+                                        if len(detections) >= 3:
+                                            break
         
         except Exception as e:
             logger.error(f"Contour detection error: {e}")
@@ -199,29 +176,32 @@ class PlateDetectorOptimized:
         return detections
     
     def _clean_plate_text(self, text: str) -> str:
+        """Türk plaka formatını temizle"""
         text = re.sub(r'[^A-Z0-9]', '', text.upper())
         
+        # Türk plaka pattern: 34 ABC 1234
         patterns = [
             r'(\d{2})([A-Z]{1,3})(\d{2,5})',
-            r'(\d{2})\s*([A-Z]{1,3})\s*(\d{2,5})',
         ]
         
         for pattern in patterns:
             match = re.search(pattern, text)
             if match:
                 city, letters, numbers = match.groups()
-                if len(letters) <= 3 and len(numbers) <= 5:
+                if len(letters) <= 3 and len(numbers) <= 5 and len(numbers) >= 2:
                     return f"{city} {letters} {numbers}"
         
+        # En az 5 karakter varsa kabul et
         return text if len(text) >= 5 else ''
     
     def _perform_ocr(self, image: np.ndarray, bbox: List[int]) -> Optional[str]:
+        """Optimize edilmiş OCR"""
         if self.reader is None:
             return None
             
         try:
             x1, y1, x2, y2 = bbox
-            padding = 3
+            padding = 5
             x1 = max(0, x1 - padding)
             y1 = max(0, y1 - padding)
             x2 = min(image.shape[1], x2 + padding)
@@ -231,10 +211,17 @@ class PlateDetectorOptimized:
             if plate_img.size == 0:
                 return None
             
+            # Boyutu büyüt - OCR için daha iyi
             plate_gray = cv2.cvtColor(plate_img, cv2.COLOR_BGR2GRAY)
-            plate_gray = cv2.resize(plate_gray, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_LINEAR)
+            plate_gray = cv2.resize(plate_gray, None, fx=2.0, fy=2.0, interpolation=cv2.INTER_CUBIC)
+            
+            # Contrast artırma
+            plate_gray = cv2.equalizeHist(plate_gray)
+            
+            # Thresholding
             _, plate_gray = cv2.threshold(plate_gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
             
+            # OCR
             result = self.reader.readtext(plate_gray, detail=0, paragraph=True, batch_size=1)
             
             if result and len(result) > 0:
@@ -248,17 +235,18 @@ class PlateDetectorOptimized:
         return None
     
     def detect_plate_fast(self, image: np.ndarray) -> tuple:
+        """Hızlı tespit - arka planda OCR"""
         results = []
         
-        detections = self._detect_with_onnx(image)
-        if not detections:
-            detections = self._detect_with_contours(image)
+        # Kontur tabanlı tespit
+        detections = self._detect_with_contours(image)
         
         for detection in detections:
             detection_id = str(time.time())
             bbox = detection['bbox']
             confidence = detection['confidence']
             
+            # OCR için kuyruğa ekle
             if not self.processing_queue.full():
                 try:
                     self.processing_queue.put_nowait((image.copy(), bbox, detection_id))
@@ -271,6 +259,7 @@ class PlateDetectorOptimized:
                 'detection_id': detection_id
             })
         
+        # Hazır OCR sonuçlarını al
         ready_results = []
         while not self.result_queue.empty():
             try:
@@ -282,11 +271,10 @@ class PlateDetectorOptimized:
         return results, ready_results
     
     def detect_plate(self, image: np.ndarray) -> List[Dict]:
+        """Standart senkron tespit"""
         results = []
         
-        detections = self._detect_with_onnx(image)
-        if not detections:
-            detections = self._detect_with_contours(image)
+        detections = self._detect_with_contours(image)
         
         for detection in detections:
             bbox = detection['bbox']
@@ -303,6 +291,7 @@ class PlateDetectorOptimized:
         return results
     
     def cleanup(self):
+        """Kaynakları temizle"""
         self.is_running = False
         if self.worker_thread:
             self.worker_thread.join(timeout=1)

@@ -7,10 +7,11 @@ import logging
 from pathlib import Path
 from typing import List
 import cv2
-import asyncio
 from datetime import datetime, timezone
 import json
 import uuid
+import threading
+from queue import Queue
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -30,13 +31,66 @@ api_router = APIRouter(prefix="/api")
 from plate_detector_optimized import PlateDetectorOptimized
 
 detector = None
-active_cameras = {}
+detection_save_queue = Queue(maxsize=50)
 
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
+
+def save_detection_worker():
+    """Arka plan thread - tespit kaydetme"""
+    while True:
+        try:
+            detection_data = detection_save_queue.get(timeout=1)
+            if detection_data is None:
+                break
+            
+            # Veritabanına kaydet
+            db = get_db()
+            conn = db.get_connection()
+            cursor = conn.cursor()
+            
+            plate_number = detection_data['plate_number']
+            confidence = detection_data['confidence']
+            camera_name = detection_data.get('camera_name', 'Webcam')
+            
+            # Plaka sahibini kontrol et
+            row = cursor.execute(
+                "SELECT * FROM plate_owners WHERE plates LIKE ?",
+                (f'%{plate_number.upper()}%',)
+            ).fetchone()
+            
+            status = "unknown"
+            owner_info = None
+            
+            if row:
+                owner = dict(row)
+                status = owner.get('status', 'authorized')
+                owner_info = json.dumps({
+                    "name": f"{owner['first_name']} {owner['last_name']}",
+                    "phone": owner['phone'],
+                    "site_id": owner['site_id']
+                })
+            
+            detection_id = str(uuid.uuid4())
+            timestamp = datetime.now(timezone.utc).isoformat()
+            
+            cursor.execute(
+                "INSERT INTO plate_detections (id, plate_number, confidence, timestamp, camera_id, camera_name, owner_info, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (detection_id, plate_number, confidence, timestamp, None, camera_name, owner_info, status)
+            )
+            conn.commit()
+            
+            logger.info(f"✓ Saved detection: {plate_number} ({status})")
+            
+        except Exception as e:
+            logger.error(f"Detection save error: {e}")
+
+# Kaydetme thread'ini başlat
+save_thread = threading.Thread(target=save_detection_worker, daemon=True)
+save_thread.start()
 
 @app.on_event("startup")
 async def startup_event():
@@ -48,6 +102,7 @@ async def startup_event():
 async def shutdown_event():
     if detector:
         detector.cleanup()
+    detection_save_queue.put(None)
     db = get_db()
     db.close()
     logger.info("Server shutdown complete")
@@ -58,7 +113,6 @@ async def root():
 
 @api_router.get("/test")
 async def test_connection():
-    """Test endpoint to verify backend is working"""
     try:
         db = get_db()
         conn = db.get_connection()
@@ -320,51 +374,16 @@ async def delete_door(door_id: str):
 # PLATE DETECTIONS
 @api_router.post("/detections")
 async def create_plate_detection(detection: PlateDetectionCreate):
-    db = get_db()
-    conn = db.get_connection()
-    cursor = conn.cursor()
-    
-    row = cursor.execute(
-        "SELECT * FROM plate_owners WHERE plates LIKE ?",
-        (f'%{detection.plate_number.upper()}%',)
-    ).fetchone()
-    
-    status = "unknown"
-    owner_info = None
-    
-    if row:
-        owner = dict(row)
-        status = owner.get('status', 'authorized')
-        owner_info = json.dumps({
-            "name": f"{owner['first_name']} {owner['last_name']}",
-            "phone": owner['phone'],
-            "site_id": owner['site_id']
+    # Thread-safe kaydetme için kuyruğa ekle
+    try:
+        detection_save_queue.put_nowait({
+            'plate_number': detection.plate_number,
+            'confidence': detection.confidence,
+            'camera_name': detection.camera_name
         })
-    
-    detection_id = str(uuid.uuid4())
-    timestamp = datetime.now(timezone.utc).isoformat()
-    
-    cursor.execute(
-        "INSERT INTO plate_detections (id, plate_number, confidence, timestamp, camera_id, camera_name, owner_info, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (detection_id, detection.plate_number, detection.confidence, timestamp,
-         detection.camera_id, detection.camera_name, owner_info, status)
-    )
-    conn.commit()
-    
-    result = {
-        "id": detection_id,
-        "plate_number": detection.plate_number,
-        "confidence": detection.confidence,
-        "timestamp": timestamp,
-        "camera_id": detection.camera_id,
-        "camera_name": detection.camera_name,
-        "status": status
-    }
-    
-    if owner_info:
-        result["owner_info"] = json.loads(owner_info)
-    
-    return result
+        return {"message": "Detection queued"}
+    except:
+        return {"message": "Queue full, detection dropped"}
 
 @api_router.get("/detections")
 async def get_plate_detections(limit: int = 50):
@@ -409,51 +428,59 @@ def generate_frames_optimized():
         frame_count += 1
         current_time = datetime.now(timezone.utc).timestamp()
         
+        # Her 3. frame'i işle
         if frame_count % 3 == 0 and detector:
             try:
                 detections, ready_results = detector.detect_plate_fast(frame)
                 
+                # Tespit kutularını çiz
                 for detection in detections:
                     bbox = detection.get('bbox', [])
                     if len(bbox) == 4:
                         x1, y1, x2, y2 = map(int, bbox)
                         cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
                 
+                # OCR sonuçlarını işle
                 for result in ready_results:
                     plate_text = result.get('plate_text', '')
                     bbox = result.get('bbox', [])
                     
                     if plate_text and len(plate_text) >= 5:
+                        # Cooldown kontrolü
                         if plate_text not in last_plate_time or \
                            (current_time - last_plate_time[plate_text]) > cooldown:
                             
                             last_plate_time[plate_text] = current_time
                             
-                            asyncio.create_task(create_plate_detection(
-                                PlateDetectionCreate(
-                                    plate_number=plate_text,
-                                    confidence=0.85,
-                                    camera_name="Webcam"
-                                )
-                            ))
-                            
-                            logger.info(f"✓ Detected: {plate_text}")
+                            # Thread-safe kaydetme
+                            try:
+                                detection_save_queue.put_nowait({
+                                    'plate_number': plate_text,
+                                    'confidence': 0.85,
+                                    'camera_name': 'Webcam'
+                                })
+                                logger.info(f"✓ Queued detection: {plate_text}")
+                            except:
+                                logger.warning("Detection queue full")
                         
+                        # Frame üzerine yaz
                         if len(bbox) == 4:
                             x1, y1, x2, y2 = map(int, bbox)
-                            cv2.rectangle(frame, (x1, y1 - 30), (x2, y1), (0, 255, 0), -1)
-                            cv2.putText(frame, plate_text, (x1 + 5, y1 - 8),
-                                      cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 2)
+                            cv2.rectangle(frame, (x1, y1 - 35), (x2, y1), (0, 255, 0), -1)
+                            cv2.putText(frame, plate_text, (x1 + 5, y1 - 10),
+                                      cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 0), 2)
                 
             except Exception as e:
                 logger.error(f"Detection error: {e}")
         
+        # Overlay
         cv2.rectangle(frame, (10, 10), (280, 55), (0, 0, 0), -1)
         cv2.putText(frame, "EVO TEKNOLOJI", (20, 30),
                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (16, 185, 129), 2)
         cv2.putText(frame, "Plaka Tanima Sistemi", (20, 48),
                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 255, 255), 1)
         
+        # Encode
         encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), 75]
         ret, buffer = cv2.imencode('.jpg', frame, encode_param)
         if not ret:

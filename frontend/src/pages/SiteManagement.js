@@ -100,7 +100,7 @@ const SiteManagement = () => {
         {sites.map(site => (
           <div key={site.id} className="p-4 rounded-lg border" style={{ backgroundColor: '#151a21', borderColor: '#1e252f' }}>
             <div className="flex justify-between items-center mb-3">
-              <h4 className="font-bold text-lg" style={{ color: '#10b981' }}> {site.name}</h4>
+              <h4 className="font-bold text-lg" style={{ color: '#10b981' }}>{site.name}</h4>
               <button
                 onClick={() => handleDeleteSite(site.id)}
                 className="text-red-500 hover:text-red-400"

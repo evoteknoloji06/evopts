@@ -26,14 +26,20 @@ const SiteManagement = () => {
   };
 
   const handleAddSite = async () => {
-    if (!siteName.trim()) return;
+    if (!siteName.trim()) {
+      alert('Lütfen site adı girin!');
+      return;
+    }
     setLoading(true);
     try {
-      await axios.post(`${API}/sites`, { name: siteName });
+      const response = await axios.post(`${API}/sites`, { name: siteName });
+      console.log('Site eklendi:', response.data);
       setSiteName('');
       fetchSites();
+      alert('Site başarıyla eklendi!');
     } catch (error) {
-      console.error('Error:', error);
+      console.error('Site ekleme hatası:', error);
+      alert(`HATA: ${error.response?.data?.detail || error.message || 'Bilinmeyen hata'}`);
     } finally {
       setLoading(false);
     }

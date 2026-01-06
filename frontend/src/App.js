@@ -1,21 +1,26 @@
-import { useEffect, useState } from "react";
-import "@/App.css";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
-import axios from "axios";
-import Dashboard from "./components/Dashboard";
-
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
-const API = `${BACKEND_URL}/api`;
+import { useEffect, useState } from 'react';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import Dashboard from './pages/Dashboard';
+import SiteManagement from './pages/SiteManagement';
+import PlateManagement from './pages/PlateManagement';
+import CameraManagement from './pages/CameraManagement';
+import DoorManagement from './pages/DoorManagement';
+import Layout from './components/Layout';
+import './App.css';
 
 function App() {
   return (
-    <div className="App">
-      <BrowserRouter>
+    <BrowserRouter>
+      <Layout>
         <Routes>
           <Route path="/" element={<Dashboard />} />
+          <Route path="/sites" element={<SiteManagement />} />
+          <Route path="/plates" element={<PlateManagement />} />
+          <Route path="/cameras" element={<CameraManagement />} />
+          <Route path="/doors" element={<DoorManagement />} />
         </Routes>
-      </BrowserRouter>
-    </div>
+      </Layout>
+    </BrowserRouter>
   );
 }
 

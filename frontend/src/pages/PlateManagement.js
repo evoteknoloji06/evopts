@@ -18,13 +18,19 @@ const PlateManagement = () => {
 
   // Backend URL otomatik tespit
   const getBackendURL = () => {
-    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-      return 'http://localhost:8001';
-    }
-    return process.env.REACT_APP_BACKEND_URL || window.location.origin;
-  };
+  // Önizleme ortamında
+  if (window.location.hostname.includes('emergentagent.com') || window.location.hostname.includes('preview')) {
+    return window.location.origin;
+  }
+  // Yerel geliştirme
+  if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+    return 'http://localhost:8001';
+  }
+  // Fallback
+  return process.env.REACT_APP_BACKEND_URL || window.location.origin;
+};
 
-  const API = `${getBackendURL()}/api`;
+const API = `${getBackendURL()}/api`;
 
   useEffect(() => {
     console.log('Backend API URL:', API);

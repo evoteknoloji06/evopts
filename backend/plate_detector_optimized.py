@@ -5,7 +5,6 @@ from pathlib import Path
 import re
 import onnxruntime as ort
 from typing import List, Dict, Optional
-import easyocr
 import threading
 import queue
 import time
@@ -13,8 +12,6 @@ import time
 logger = logging.getLogger(__name__)
 
 class PlateDetectorOptimized:
-    """Optimized Plate Detector with background processing for commercial use"""
-    
     def __init__(self):
         self.model_path = Path(__file__).parent / 'models' / 'plate_detector.onnx'
         self.session = None
@@ -23,28 +20,23 @@ class PlateDetectorOptimized:
         self.conf_threshold = 0.35
         self.iou_threshold = 0.45
         
-        # Performance optimization
-        self.frame_skip = 2  # Process every 2nd frame
+        self.frame_skip = 2
         self.last_detections = []
         self.detection_cache = {}
-        self.cache_timeout = 2.0  # seconds
+        self.cache_timeout = 2.0
         
-        # Background processing
         self.processing_queue = queue.Queue(maxsize=5)
         self.result_queue = queue.Queue(maxsize=10)
         self.is_running = True
         self.worker_thread = None
         
-        # Initialize models
         self._initialize_models()
         self._start_background_worker()
     
     def _initialize_models(self):
-        """Initialize ONNX and OCR models with optimization"""
         try:
-            if self.model_path.exists():
+            if self.model_path.exists() and self.model_path.stat().st_size > 1000:
                 logger.info(f"Loading ONNX model: {self.model_path}")
-                # Enable optimizations
                 sess_options = ort.SessionOptions()
                 sess_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
                 sess_options.intra_op_num_threads = 2
@@ -54,32 +46,34 @@ class PlateDetectorOptimized:
                     sess_options,
                     providers=['CPUExecutionProvider']
                 )
-                logger.info("✓ ONNX model loaded successfully")
+                logger.info("✓ ONNX model loaded")
             else:
-                logger.warning(f"ONNX model not found, using fallback detection")
+                logger.warning("ONNX model not found or empty, using fallback")
             
-            # Initialize EasyOCR with optimizations
             logger.info("Initializing EasyOCR...")
-            self.reader = easyocr.Reader(
-                ['en'],
-                gpu=False,
-                verbose=False,
-                quantize=True,
-                model_storage_directory='/tmp/easyocr_models'
-            )
-            logger.info("✓ EasyOCR initialized")
+            try:
+                import easyocr
+                self.reader = easyocr.Reader(
+                    ['en'],
+                    gpu=False,
+                    verbose=False,
+                    model_storage_directory='/tmp/easyocr_models'
+                )
+                logger.info("✓ EasyOCR initialized")
+            except Exception as e:
+                logger.error(f"EasyOCR initialization failed: {e}")
+                logger.warning("OCR will not be available - detections will show bounding boxes only")
+                self.reader = None
             
         except Exception as e:
             logger.error(f"Model initialization error: {e}")
     
     def _start_background_worker(self):
-        """Start background thread for OCR processing"""
         self.worker_thread = threading.Thread(target=self._background_worker, daemon=True)
         self.worker_thread.start()
         logger.info("✓ Background worker started")
     
     def _background_worker(self):
-        """Background worker for OCR processing"""
         while self.is_running:
             try:
                 if not self.processing_queue.empty():
@@ -101,7 +95,6 @@ class PlateDetectorOptimized:
                 logger.error(f"Background worker error: {e}")
     
     def _preprocess_image(self, image: np.ndarray) -> np.ndarray:
-        """Fast image preprocessing for ONNX"""
         img = cv2.resize(image, self.input_size, interpolation=cv2.INTER_LINEAR)
         img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
         img = img.astype(np.float32) / 255.0
@@ -110,7 +103,6 @@ class PlateDetectorOptimized:
         return img
     
     def _detect_with_onnx(self, image: np.ndarray) -> List[Dict]:
-        """Fast ONNX inference"""
         if self.session is None:
             return []
         
@@ -124,7 +116,6 @@ class PlateDetectorOptimized:
             return []
     
     def _process_yolo_output(self, output: np.ndarray, image_shape: tuple) -> List[Dict]:
-        """Process YOLOv8 output with NMS"""
         detections = []
         
         try:
@@ -139,7 +130,6 @@ class PlateDetectorOptimized:
             boxes = boxes[mask]
             scores = scores[mask]
             
-            # Apply NMS
             if len(boxes) > 0:
                 indices = cv2.dnn.NMSBoxes(
                     boxes.tolist(),
@@ -175,7 +165,6 @@ class PlateDetectorOptimized:
         return detections
     
     def _detect_with_contours(self, image: np.ndarray) -> List[Dict]:
-        """Fast contour-based detection"""
         detections = []
         
         try:
@@ -210,10 +199,8 @@ class PlateDetectorOptimized:
         return detections
     
     def _clean_plate_text(self, text: str) -> str:
-        """Clean Turkish plate format"""
         text = re.sub(r'[^A-Z0-9]', '', text.upper())
         
-        # Turkish patterns
         patterns = [
             r'(\d{2})([A-Z]{1,3})(\d{2,5})',
             r'(\d{2})\s*([A-Z]{1,3})\s*(\d{2,5})',
@@ -229,7 +216,9 @@ class PlateDetectorOptimized:
         return text if len(text) >= 5 else ''
     
     def _perform_ocr(self, image: np.ndarray, bbox: List[int]) -> Optional[str]:
-        """Optimized OCR"""
+        if self.reader is None:
+            return None
+            
         try:
             x1, y1, x2, y2 = bbox
             padding = 3
@@ -242,12 +231,10 @@ class PlateDetectorOptimized:
             if plate_img.size == 0:
                 return None
             
-            # Fast preprocessing
             plate_gray = cv2.cvtColor(plate_img, cv2.COLOR_BGR2GRAY)
             plate_gray = cv2.resize(plate_gray, None, fx=1.5, fy=1.5, interpolation=cv2.INTER_LINEAR)
             _, plate_gray = cv2.threshold(plate_gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
             
-            # OCR
             result = self.reader.readtext(plate_gray, detail=0, paragraph=True, batch_size=1)
             
             if result and len(result) > 0:
@@ -260,22 +247,18 @@ class PlateDetectorOptimized:
         
         return None
     
-    def detect_plate_fast(self, image: np.ndarray) -> List[Dict]:
-        """Fast detection with background OCR processing"""
+    def detect_plate_fast(self, image: np.ndarray) -> tuple:
         results = []
         
-        # Detect plates
         detections = self._detect_with_onnx(image)
         if not detections:
             detections = self._detect_with_contours(image)
         
-        # Queue OCR processing in background
         for detection in detections:
             detection_id = str(time.time())
             bbox = detection['bbox']
             confidence = detection['confidence']
             
-            # Add to processing queue if not full
             if not self.processing_queue.full():
                 try:
                     self.processing_queue.put_nowait((image.copy(), bbox, detection_id))
@@ -288,7 +271,6 @@ class PlateDetectorOptimized:
                 'detection_id': detection_id
             })
         
-        # Get any ready results from background processing
         ready_results = []
         while not self.result_queue.empty():
             try:
@@ -300,7 +282,6 @@ class PlateDetectorOptimized:
         return results, ready_results
     
     def detect_plate(self, image: np.ndarray) -> List[Dict]:
-        """Standard synchronous detection"""
         results = []
         
         detections = self._detect_with_onnx(image)
@@ -322,7 +303,6 @@ class PlateDetectorOptimized:
         return results
     
     def cleanup(self):
-        """Cleanup resources"""
         self.is_running = False
         if self.worker_thread:
             self.worker_thread.join(timeout=1)

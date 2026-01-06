@@ -7,7 +7,7 @@ const API = `${BACKEND_URL}/api`;
 const CameraManagement = () => {
   const [cameras, setCameras] = useState([]);
   const [doors, setDoors] = useState([]);
-  const [availableSlots, setAvailableSlots] = useState([]);
+  const [availableSlots, setAvailableSlots] = useState([1, 2, 3, 4]);
   const [showModal, setShowModal] = useState(false);
   const [formData, setFormData] = useState({
     name: '',

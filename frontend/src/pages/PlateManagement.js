@@ -12,7 +12,7 @@ const PlateManagement = () => {
     first_name: '',
     last_name: '',
     phone: '',
-    plates: ['', '', '', '', ''],
+    plates: [''],
     site_id: '',
     block_name: '',
     apartment_number: '',
@@ -29,7 +29,7 @@ const PlateManagement = () => {
       const res = await axios.get(`${API}/plate-owners`);
       setOwners(res.data);
     } catch (err) {
-      console.error(err);
+      console.error('Plaka sahipleri yüklenemedi:', err);
     }
   };
 
@@ -38,21 +38,54 @@ const PlateManagement = () => {
       const res = await axios.get(`${API}/sites`);
       setSites(res.data);
     } catch (err) {
-      console.error(err);
+      console.error('Siteler yüklenemedi:', err);
     }
+  };
+
+  const addPlateField = () => {
+    if (formData.plates.length < 5) {
+      setFormData({...formData, plates: [...formData.plates, '']});
+    } else {
+      alert('Maksimum 5 plaka ekleyebilirsiniz!');
+    }
+  };
+
+  const removePlateField = (index) => {
+    const newPlates = formData.plates.filter((_, i) => i !== index);
+    if (newPlates.length === 0) {
+      newPlates.push('');
+    }
+    setFormData({...formData, plates: newPlates});
+  };
+
+  const updatePlate = (index, value) => {
+    const newPlates = [...formData.plates];
+    newPlates[index] = value.toUpperCase();
+    setFormData({...formData, plates: newPlates});
   };
 
   const handleSubmit = async () => {
     const validPlates = formData.plates.filter(p => p.trim());
-    if (!formData.first_name || !formData.last_name || validPlates.length === 0) return;
+    
+    if (!formData.first_name || !formData.last_name) {
+      alert('Ad ve soyad zorunludur!');
+      return;
+    }
+    
+    if (validPlates.length === 0) {
+      alert('En az bir plaka girmelisiniz!');
+      return;
+    }
 
     try {
       await axios.post(`${API}/plate-owners`, {...formData, plates: validPlates});
       setShowModal(false);
       fetchOwners();
       resetForm();
+      alert('Plaka sahibi başarıyla eklendi!');
     } catch (err) {
-      console.error(err);
+      console.error('Hata:', err);
+      alert(`HATA: ${err.response?.data?.detail || err.message}`);
     }
   };
 
@@ -61,8 +94,10 @@ const PlateManagement = () => {
     try {
       await axios.delete(`${API}/plate-owners/${id}`);
       fetchOwners();
+      alert('Başarıyla silindi!');
     } catch (err) {
-      console.error(err);
+      console.error('Hata:', err);
+      alert(`HATA: ${err.response?.data?.detail || err.message}`);
     }
   };
 
@@ -71,7 +106,7 @@ const PlateManagement = () => {
       first_name: '',
       last_name: '',
       phone: '',
-      plates: ['', '', '', '', ''],
+      plates: [''],
       site_id: '',
       block_name: '',
       apartment_number: '',
@@ -98,7 +133,7 @@ const PlateManagement = () => {
             <div>
               <h4 className="font-bold">{owner.first_name} {owner.last_name}</h4>
               <p className="text-sm" style={{ color: '#9ca3af' }}>{owner.phone}</p>
-              <div className="flex gap-2 mt-2">
+              <div className="flex gap-2 mt-2 flex-wrap">
                 {owner.plates.map((plate, idx) => (
                   <span key={idx} className="px-3 py-1 rounded text-sm" style={{ backgroundColor: owner.status === 'authorized' ? '#10b981' : '#ef4444', color: '#000' }}>
                     {plate}
@@ -119,19 +154,44 @@ const PlateManagement = () => {
             <h3 className="text-lg font-bold mb-4">Plaka Sahibi Ekle</h3>
             
             <div className="space-y-3">
-              <input type="text" placeholder="Ad" value={formData.first_name} onChange={(e) => setFormData({...formData, first_name: e.target.value})} className="w-full px-4 py-2 rounded-lg border" style={{ backgroundColor: '#1e252f', borderColor: '#2d3748', color: '#e2e8f0' }} />
-              <input type="text" placeholder="Soyad" value={formData.last_name} onChange={(e) => setFormData({...formData, last_name: e.target.value})} className="w-full px-4 py-2 rounded-lg border" style={{ backgroundColor: '#1e252f', borderColor: '#2d3748', color: '#e2e8f0' }} />
+              <input type="text" placeholder="Ad *" value={formData.first_name} onChange={(e) => setFormData({...formData, first_name: e.target.value})} className="w-full px-4 py-2 rounded-lg border" style={{ backgroundColor: '#1e252f', borderColor: '#2d3748', color: '#e2e8f0' }} />
+              
+              <input type="text" placeholder="Soyad *" value={formData.last_name} onChange={(e) => setFormData({...formData, last_name: e.target.value})} className="w-full px-4 py-2 rounded-lg border" style={{ backgroundColor: '#1e252f', borderColor: '#2d3748', color: '#e2e8f0' }} />
+              
               <input type="text" placeholder="Telefon" value={formData.phone} onChange={(e) => setFormData({...formData, phone: e.target.value})} className="w-full px-4 py-2 rounded-lg border" style={{ backgroundColor: '#1e252f', borderColor: '#2d3748', color: '#e2e8f0' }} />
               
               <div>
                 <label className="text-sm mb-2 block">Plakalar (Maksimum 5)</label>
-                {[0,1,2,3,4].map(i => (
-                  <input key={i} type="text" placeholder={`Plaka ${i+1}`} value={formData.plates[i]} onChange={(e) => {
-                    const newPlates = [...formData.plates];
-                    newPlates[i] = e.target.value.toUpperCase();
-                    setFormData({...formData, plates: newPlates});
-                  }} className="w-full px-4 py-2 rounded-lg border mb-2" style={{ backgroundColor: '#1e252f', borderColor: '#2d3748', color: '#e2e8f0' }} />
+                {formData.plates.map((plate, index) => (
+                  <div key={index} className="flex gap-2 mb-2">
+                    <input
+                      type="text"
+                      placeholder={`Plaka ${index + 1} (ör: 34 ABC 1234)`}
+                      value={plate}
+                      onChange={(e) => updatePlate(index, e.target.value)}
+                      className="flex-1 px-4 py-2 rounded-lg border"
+                      style={{ backgroundColor: '#1e252f', borderColor: '#2d3748', color: '#e2e8f0' }}
+                    />
+                    {formData.plates.length > 1 && (
+                      <button
+                        onClick={() => removePlateField(index)}
+                        className="px-3 py-2 rounded-lg"
+                        style={{ backgroundColor: '#ef4444', color: '#fff' }}
+                      >
+                        <i className="fas fa-minus"></i>
+                      </button>
+                    )}
+                  </div>
                 ))}
+                {formData.plates.length < 5 && (
+                  <button
+                    onClick={addPlateField}
+                    className="w-full px-4 py-2 rounded-lg border border-dashed mt-2"
+                    style={{ borderColor: '#2d3748', color: '#10b981' }}
+                  >
+                    <i className="fas fa-plus mr-2"></i>Plaka Ekle
+                  </button>
+                )}
               </div>
 
               <select value={formData.site_id} onChange={(e) => setFormData({...formData, site_id: e.target.value})} className="w-full px-4 py-2 rounded-lg border" style={{ backgroundColor: '#1e252f', borderColor: '#2d3748', color: '#e2e8f0' }}>

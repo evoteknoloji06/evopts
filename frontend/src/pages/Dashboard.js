@@ -13,7 +13,9 @@ const Dashboard = () => {
     banned_vehicles: 0
   });
   const [isLoading, setIsLoading] = useState(true);
+  const [videoError, setVideoError] = useState(false);
   const gridRef = useRef(null);
+  const videoRef = useRef(null);
 
   useEffect(() => {
     const script = document.createElement('script');
@@ -85,7 +87,6 @@ const Dashboard = () => {
 
   return (
     <div className="p-6">
-      {/* Statistics Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
         <div data-testid="stat-total" className="p-5 rounded-xl border flex justify-between items-center" style={{ backgroundColor: '#151a21', borderColor: '#1e252f' }}>
           <div>
@@ -125,9 +126,7 @@ const Dashboard = () => {
         </div>
       </div>
 
-      {/* Camera Grid and Recent Detections */}
       <div className="grid grid-cols-12 gap-6">
-        {/* Camera Grid */}
         <div className="col-span-12 lg:col-span-9">
           <div className="flex justify-between items-center mb-4">
             <h3 data-testid="camera-monitoring-title" className="text-lg font-semibold">Kamera İzleme</h3>
@@ -135,7 +134,6 @@ const Dashboard = () => {
           </div>
           
           <div ref={gridRef} className="grid grid-cols-1 md:grid-cols-2 gap-4 select-none" style={{ height: '500px' }}>
-            {/* Live Camera Feed */}
             <div data-testid="camera-live-feed" className="camera-box bg-black rounded-xl border relative overflow-hidden group h-full cursor-grab" style={{ borderColor: '#2d3748' }}>
               <div className="absolute top-3 left-3 flex items-center space-x-2 z-10 pointer-events-none">
                 <span className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: '#dc2626' }}></span>
@@ -144,29 +142,39 @@ const Dashboard = () => {
               <div className="absolute top-3 right-3 z-10 pointer-events-none">
                 <i className="fas fa-grip-vertical" style={{ color: '#6b7280' }}></i>
               </div>
-              <img 
-                src={`${API}/video-feed?t=${Date.now()}`}
-                alt="Live Camera Feed" 
-                className="w-full h-full object-cover pointer-events-none"
-                style={{ backgroundColor: '#171717' }}
-                onError={(e) => {
-                  e.target.style.display = 'none';
-                  e.target.nextSibling.style.display = 'flex';
-                }}
-              />
-              <div className="w-full h-full hidden items-center justify-center" style={{ backgroundColor: '#171717' }}>
-                <div className="text-center">
-                  <i className="fas fa-video text-6xl" style={{ color: '#2d3748', opacity: 0.3 }}></i>
-                  <p className="text-sm mt-4" style={{ color: '#6b7280' }}>Kamera Bağlantısı Bekleniyor...</p>
+              
+              {!videoError ? (
+                <img 
+                  ref={videoRef}
+                  src={`${API}/video-feed`}
+                  alt="Live Camera Feed" 
+                  className="w-full h-full object-cover pointer-events-none"
+                  style={{ backgroundColor: '#171717' }}
+                  onError={() => setVideoError(true)}
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center" style={{ backgroundColor: '#171717' }}>
+                  <div className="text-center">
+                    <i className="fas fa-video-slash text-6xl mb-4" style={{ color: '#ef4444', opacity: 0.3 }}></i>
+                    <p className="text-sm" style={{ color: '#6b7280' }}>Kamera Bağlanamadı</p>
+                    <p className="text-xs mt-2" style={{ color: '#4b5563' }}>Backend çalışıyor mu kontrol edin</p>
+                    <button 
+                      onClick={() => setVideoError(false)}
+                      className="mt-4 px-4 py-2 rounded-lg text-sm"
+                      style={{ backgroundColor: '#2d3748', color: '#10b981' }}
+                    >
+                      Tekrar Dene
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
+              
               <div className="absolute bottom-0 left-0 w-full p-2 text-xs border-t flex justify-between pointer-events-none" style={{ backgroundColor: 'rgba(0, 0, 0, 0.8)', color: '#9ca3af', borderColor: '#1e252f' }}>
                 <span>Webcam</span>
                 <span className="font-mono">LIVE</span>
               </div>
             </div>
 
-            {/* Empty Camera Slots */}
             {[2, 3, 4].map((slot) => (
               <div key={slot} data-testid={`camera-slot-${slot}`} className="camera-box rounded-xl border border-dashed flex flex-col items-center justify-center h-full cursor-grab" style={{ backgroundColor: '#151a21', borderColor: '#2d3748', color: '#6b7280' }}>
                 <div className="absolute top-3 right-3 pointer-events-none">
@@ -180,7 +188,6 @@ const Dashboard = () => {
           </div>
         </div>
 
-        {/* Recent Detections */}
         <div className="col-span-12 lg:col-span-3 flex flex-col">
           <h3 data-testid="recent-detections-title" className="text-lg font-semibold mb-4">Son Tespitler</h3>
           <div data-testid="detections-container" className="rounded-xl border flex-1 p-4 overflow-y-auto" style={{ backgroundColor: '#151a21', borderColor: '#1e252f', maxHeight: '500px' }}>

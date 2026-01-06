@@ -1,8 +1,16 @@
 import React, { useEffect, useState, useRef } from 'react';
 import axios from 'axios';
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
-const API = `${BACKEND_URL}/api`;
+
+const getBackendURL = () => {
+  if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+    return 'http://localhost:8001';
+  }
+  return process.env.REACT_APP_BACKEND_URL || window.location.origin;
+};
+
+const API = `${getBackendURL()}/api`;
+
 
 const Dashboard = () => {
   const [detections, setDetections] = useState([]);

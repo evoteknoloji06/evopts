@@ -1,9 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
-const API = `${BACKEND_URL}/api`;
-
 const PlateManagement = () => {
   const [owners, setOwners] = useState([]);
   const [sites, setSites] = useState([]);
@@ -19,17 +16,31 @@ const PlateManagement = () => {
     status: 'authorized'
   });
 
+  // Backend URL otomatik tespit
+  const getBackendURL = () => {
+    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+      return 'http://localhost:8001';
+    }
+    return process.env.REACT_APP_BACKEND_URL || window.location.origin;
+  };
+
+  const API = `${getBackendURL()}/api`;
+
   useEffect(() => {
+    console.log('Backend API URL:', API);
     fetchOwners();
     fetchSites();
   }, []);
 
   const fetchOwners = async () => {
     try {
+      console.log('Fetching owners from:', `${API}/plate-owners`);
       const res = await axios.get(`${API}/plate-owners`);
+      console.log('Owners fetched:', res.data);
       setOwners(res.data);
     } catch (err) {
       console.error('Plaka sahipleri yüklenemedi:', err);
+      console.error('Error details:', err.response);
     }
   };
 
@@ -77,15 +88,44 @@ const PlateManagement = () => {
       return;
     }
 
+    const requestData = {
+      first_name: formData.first_name,
+      last_name: formData.last_name,
+      phone: formData.phone || '',
+      plates: validPlates,
+      site_id: formData.site_id || '',
+      block_name: formData.block_name || '',
+      apartment_number: formData.apartment_number || '',
+      status: formData.status
+    };
+
     try {
-      await axios.post(`${API}/plate-owners`, {...formData, plates: validPlates});
+      console.log('Sending POST request to:', `${API}/plate-owners`);
+      console.log('Request data:', requestData);
+      
+      const response = await axios.post(`${API}/plate-owners`, requestData);
+      
+      console.log('Response:', response.data);
       setShowModal(false);
       fetchOwners();
       resetForm();
       alert('Plaka sahibi başarıyla eklendi!');
     } catch (err) {
-      console.error('Hata:', err);
-      alert(`HATA: ${err.response?.data?.detail || err.message}`);
+      console.error('Hata detayları:', err);
+      console.error('Response:', err.response);
+      console.error('Status:', err.response?.status);
+      console.error('Data:', err.response?.data);
+      
+      let errorMsg = 'Bilinmeyen hata';
+      if (err.response) {
+        errorMsg = `HTTP ${err.response.status}: ${err.response.data?.detail || JSON.stringify(err.response.data)}`;
+      } else if (err.request) {
+        errorMsg = 'Backend\'e ulaşılamıyor. Backend çalışıyor mu kontrol edin!';
+      } else {
+        errorMsg = err.message;
+      }
+      
+      alert(`HATA: ${errorMsg}\n\nBackend URL: ${API}`);
     }
   };
 
@@ -195,7 +235,7 @@ const PlateManagement = () => {
               </div>
 
               <select value={formData.site_id} onChange={(e) => setFormData({...formData, site_id: e.target.value})} className="w-full px-4 py-2 rounded-lg border" style={{ backgroundColor: '#1e252f', borderColor: '#2d3748', color: '#e2e8f0' }}>
-                <option value="">Site Seçin</option>
+                <option value="">Site Seçin (Opsiyonel)</option>
                 {sites.map(site => (
                   <option key={site.id} value={site.id}>{site.name}</option>
                 ))}

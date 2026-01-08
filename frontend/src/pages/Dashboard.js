@@ -259,6 +259,54 @@ const Dashboard = () => {
           </div>
         </div>
       </div>
+
+      {/* Live Ticker - Son Hareketler */}
+      <div className="mt-6" style={{ width: '100%' }}>
+        <div className="rounded-xl border overflow-hidden" style={{ backgroundColor: '#151a21', borderColor: '#1e252f' }}>
+          <div className="px-4 py-2 border-b flex items-center" style={{ borderColor: '#1e252f', backgroundColor: '#0b0e11' }}>
+            <i className="fas fa-bell text-red-500 animate-pulse mr-2"></i>
+            <span className="font-bold text-sm" style={{ color: '#ef4444' }}>CANLI HAREKETLER</span>
+          </div>
+          <div className="ticker-container" style={{ height: '50px', overflow: 'hidden', position: 'relative' }}>
+            {detections.length > 0 ? (
+              <div className="ticker-wrapper">
+                <div className="ticker-content">
+                  {[...detections, ...detections].map((detection, index) => {
+                    const date = new Date(detection.timestamp);
+                    const timeStr = date.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+                    const dateStr = date.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit' });
+                    const statusColor = detection.status === 'authorized' ? '#10b981' : detection.status === 'banned' ? '#ef4444' : '#f59e0b';
+                    const statusText = detection.status === 'authorized' ? 'İZİNLİ' : detection.status === 'banned' ? 'YASAKLI' : 'MİSAFİR';
+                    const ownerName = detection.owner_info ? detection.owner_info.name : 'Bilinmeyen';
+                    
+                    return (
+                      <span 
+                        key={`${detection.id}-${index}`}
+                        className="ticker-item"
+                        style={{ color: '#e2e8f0' }}
+                      >
+                        <span className="font-bold" style={{ color: statusColor }}>{detection.plate_number}</span>
+                        <span className="mx-2">•</span>
+                        <span className="font-bold" style={{ color: statusColor }}>{statusText}</span>
+                        <span className="mx-2">•</span>
+                        <span style={{ color: '#9ca3af' }}>{timeStr} {dateStr}</span>
+                        <span className="mx-2">•</span>
+                        <span>{ownerName}</span>
+                        <span className="mx-4" style={{ color: '#2d3748' }}>▪</span>
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-center h-full" style={{ color: '#6b7280' }}>
+                <i className="fas fa-info-circle mr-2"></i>
+                <span className="text-sm">Henüz hareket yok - sistem tespitleri bekliyor...</span>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   );
 };
